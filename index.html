@@ -46,7 +46,17 @@
   .acts { display:flex; flex-wrap:wrap; gap:8px; flex:1 1 280px; }
   .acts button { touch-action:manipulation; }
   kbd { font:inherit; font-size:.85em; color:var(--soft); margin-left:4px; }
-  #route { margin:14px 0 0; color:var(--soft); overflow-wrap:anywhere; max-height:6em; overflow:auto; }
+  #replay { margin-top:18px; }
+  #replay h3 { margin:0 0 8px; font-size:1.05rem; }
+  .bar { display:flex; align-items:center; gap:10px; }
+  .bar input { flex:1; min-width:60px; accent-color:var(--accent); }
+  .bar select { min-height:40px; padding:4px 8px; border:1px solid var(--line); border-radius:8px; background:var(--paper); }
+  #watch { min-width:5em; }
+  #position { font-variant-numeric:tabular-nums; white-space:nowrap; }
+  #route { margin:8px 0; overflow-wrap:anywhere; max-height:6em; overflow:auto; position:relative; }
+  #route span { color:var(--soft); opacity:.6; }
+  #replay-text { width:100%; margin-bottom:8px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--paper); color:inherit; font:inherit; resize:vertical; }
+  #replay-note { min-height:1.5em; margin:8px 0 0; } #replay-note.bad { color:#a3301a; }
   #issues { margin:12px 0 0; padding-left:20px; }
   details { margin-top:14px; } summary { cursor:pointer; color:var(--soft); }
   #legend { display:flex; flex-wrap:wrap; gap:8px 20px; margin-top:10px; }
@@ -97,10 +107,25 @@
         <button id="undo">Undo<kbd>Z</kbd></button>
         <button id="redo">Redo<kbd>Y</kbd></button>
         <button id="restart">Start over<kbd>Shift+Z</kbd></button>
-        <button id="copy">Copy moves</button>
       </div>
     </div>
-    <p id="route"></p>
+    <section id="replay">
+      <h3>Replay</h3>
+      <div class="bar">
+        <button id="watch" disabled>Play</button>
+        <input id="slider" type="range" min="0" max="0" value="0" aria-label="Position in the replay" disabled>
+        <output id="position">0 / 0</output>
+        <select id="speed" aria-label="Speed"><option value="900">Slow</option><option value="350" selected>Normal</option><option value="100">Fast</option></select>
+      </div>
+      <p id="route"></p>
+      <textarea id="replay-text" rows="3" spellcheck="false" aria-label="Replay to load" placeholder="Paste moves here, such as D2 L3 R2 U E, or a saved solution"></textarea>
+      <div class="acts">
+        <button id="load-replay">Load replay</button>
+        <button id="copy" disabled>Copy moves</button>
+        <button id="copy-replay" disabled>Copy with level</button>
+      </div>
+      <p id="replay-note" role="status"></p>
+    </section>
     <details><summary>What the pieces mean</summary><div id="legend"></div></details>
   </main>
 </div>
@@ -368,7 +393,12 @@ function worldFrame(data) {
   if (data.shown) views.set(data.variant, data.shown);
   return { ...data, view: views.get(data.variant) };
 }
-function play(item) {
+// `from`: what was cleared and entered before, for a replay, which leaves the progress kept alone.
+let start = null, keeping = true;
+function play(item, from = null) {
+  stopPlaying();
+  keeping = !from; start = from || { solved: [...solved], entered: [...entered] };
+  if (keeping) ui('replay-note').textContent = '';
   current = item; moves = ''; ahead = ''; views = new Map(); frames = [];
   const outside = Number(ui('outside').value), loaded = engine.load(item.bytes, outside, item.id);
   level = loaded.ok ? loaded.level : null;
@@ -376,7 +406,7 @@ function play(item) {
   // What stops a level alone (a goal outside the map) may be fine in a world.
   const problems = loaded.ok ? [...level.warnings, ...(inWorld ? [] : loaded.issues)] : [loaded.error];
   if (inWorld) {
-    const opened = engine.worldOpen(item.id, outside, [...solved], [...entered]);
+    const opened = engine.worldOpen(item.id, outside, start.solved, start.entered);
     if (opened.error) problems.push(opened.error); else frames = [worldFrame(opened)];
   } else if (loaded.supported) frames = [{ state: loaded.model.initial, level: item.id, view: { width: level.width, height: level.height, model: loaded.model } }];
   ui('issues').replaceChildren(...problems.map(text => Object.assign(document.createElement('li'), { textContent: text })));
@@ -393,20 +423,26 @@ function whyNotEntered(at) {
   if (ids.some(id => !levels.some(l => l.id === id))) return `This block leads to ${names}, which is not in the folder.`;
   return `This shortcut works once you have entered ${names} another way.`;
 }
-function move(letter, redoing = false) {
-  if (!frames.length) return;
-  const at = now();
-  if (finished(at)) { say('The level is cleared. Undo to keep playing, or pick another level.', true); return; }
-  const next = engine.step(letter);
+// Plays a move without showing it: '' or why it does nothing.
+function advance(letter) {
+  const at = now(), next = engine.step(letter);
   if (!next || next.error) {
-    say(next ? `That level cannot be played yet. ${next.error}`
+    return next ? `That level cannot be played yet. ${next.error}`
       : letter === 'E' ? whyNotEntered(at) : letter === '*' ? 'Reset changes nothing here.'
-      : letter === 'Q' ? 'There is no level above this one.' : letter === 'H' ? 'This level has no hint level.' : 'Nothing moves that way.');
-    return;
+      : letter === 'Q' ? 'There is no level above this one.' : letter === 'H' ? 'This level has no hint level.' : 'Nothing moves that way.';
   }
   frames.push(inWorld ? worldFrame(next) : { ...at, state: next }); moves += letter;
+  return '';
+}
+function move(letter, redoing = false) {
+  if (!frames.length) return;
+  if (!redoing) stopPlaying();
+  const at = now();
+  if (finished(at)) { say('The level is cleared. Undo to keep playing, or pick another level.', true); return; }
+  const why = advance(letter);
+  if (why) { say(why); return; }
   ahead = redoing ? ahead.slice(1) : '';
-  if (!inWorld && finished(now())) { solved.add(current.id); keepProgress(); }
+  if (keeping && !inWorld && finished(now())) { solved.add(current.id); keepProgress(); }
   const there = now();
   let text;
   if (there.level !== at.level) {
@@ -424,7 +460,7 @@ function back(to) {
 let listed = '';
 function refresh(text, good = false) {
   const at = now(), won = !!at && finished(at), n = moves.length;
-  if (inWorld && at) {
+  if (keeping && inWorld && at) {
     // What is cleared and entered in this folder is what the world says now (undo takes it back).
     for (const l of levels) { solved.delete(l.id); entered.delete(l.id); }
     at.solved.forEach(id => solved.add(id)); at.entered.forEach(id => entered.add(id));
@@ -439,10 +475,16 @@ function refresh(text, good = false) {
   for (const b of document.querySelectorAll('[data-move]')) b.disabled = !at || won;
   ui('exit').hidden = ui('hint').hidden = !inWorld;
   if (inWorld && at) { ui('exit').disabled ||= !at.parent; ui('hint').disabled ||= !at.hint; }
-  ui('undo').disabled = ui('restart').disabled = ui('copy').disabled = !n;
+  ui('undo').disabled = ui('restart').disabled = !n;
   ui('redo').disabled = !ahead;
-  ui('route').textContent = [...moves].map(m => SHOWN[m]).join(' ');
-  ui('route').scrollTop = ui('route').scrollHeight;
+  const total = n + ahead.length;
+  ui('copy').disabled = ui('copy-replay').disabled = ui('watch').disabled = ui('slider').disabled = !total;
+  ui('slider').max = total; ui('slider').value = n;
+  ui('position').textContent = `${n} / ${total}`;
+  const arrows = text => [...text].map(m => SHOWN[m]).join(' '), rest = document.createElement('span');
+  rest.textContent = arrows(ahead);
+  ui('route').replaceChildren(arrows(moves) + ' ', rest);
+  ui('route').scrollTop = rest.offsetTop - ui('route').clientHeight / 2;
   const list = `${at?.level} ${current.id} ${[...solved].join()}`;
   if (list !== listed) { listed = list; renderLevels(); }
   draw();
@@ -553,6 +595,8 @@ function indexLevels(entries) {
 async function openFiles(list) {
   const files = [...list], structure = files.find(f => f.name === 'structure.json');
   const found = files.filter(f => /\.mxw$/i.test(f.name));
+  const text = files.find(f => /\.txt$/i.test(f.name));
+  if (!found.length && text) { ui('replay-text').value = await text.text(); ui('load-replay').click(); return; }
   if (!found.length) { say('There are no .mxw level files in what you opened.'); return; }
   const read = await Promise.all(found.map(async f => ({ id: f.name.replace(/\.mxw$/i, ''), bytes: new Uint8Array(await f.arrayBuffer()) })));
   const own = { title: 'Your files', structure: structure && await structure.text(), load: () => read };
@@ -585,9 +629,10 @@ addEventListener('drop', e => { e.preventDefault(); document.body.classList.remo
 // ---------- Controls ----------
 const KEYS = { w:'U', arrowup:'U', a:'L', arrowleft:'L', s:'D', arrowdown:'D', d:'R', arrowright:'R', e:'E', enter:'E', r:"*", q:"Q", h:"H" };
 addEventListener('keydown', e => {
-  if (!engine || e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, select')) return;
+  if (!engine || e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, select, textarea')) return;
   const key = e.key.toLowerCase();
   if (key === 'enter' && e.target.closest('button, summary')) return;   // presses what has the focus
+  if (key === 'z' || key === 'y') stopPlaying();
   if (key === 'z') e.shiftKey ? back(0) : back(moves.length - 1);
   else if (key === 'y') { if (ahead) move(ahead[0], true); }
   else if (key in KEYS) move(KEYS[key]);
@@ -595,13 +640,9 @@ addEventListener('keydown', e => {
   e.preventDefault();
 });
 document.querySelectorAll('[data-move]').forEach(b => { b.onclick = () => move(b.dataset.move); });
-ui('undo').onclick = () => back(moves.length - 1);
-ui('redo').onclick = () => { if (ahead) move(ahead[0], true); };
-ui('restart').onclick = () => back(0);
-ui('copy').onclick = async () => {
-  const text = moves.replaceAll('*', 'G').replace(/(.)\1*/g, run => run[0] + (run.length > 1 ? run.length : '') + ' ').trim();
-  try { await navigator.clipboard.writeText(text); say('Moves copied.'); } catch (_) { say(`Could not copy. The moves: ${text}`); }
-};
+ui('undo').onclick = () => { stopPlaying(); back(moves.length - 1); };
+ui('redo').onclick = () => { stopPlaying(); if (ahead) move(ahead[0], true); };
+ui('restart').onclick = () => { stopPlaying(); back(0); };
 ui('outside').onchange = () => { ui('outside').blur(); if (current) play(current); };
 ui('forget').onclick = () => {
   if (!confirm("Forget which of these levels you have cleared and entered, and start the current one again?")) return;
@@ -611,6 +652,137 @@ ui('forget').onclick = () => {
 };
 ui('search').oninput = renderLevels;
 addEventListener('resize', draw);
+
+// ---------- Replays ----------
+// The moves played and those ahead are one route; the slider and Play go along it.
+let playTimer = null;
+function stopPlaying() { clearTimeout(playTimer); playTimer = null; ui('watch').textContent = 'Play'; }
+function watch() {
+  if (!ahead) { stopPlaying(); return; }
+  move(ahead[0], true);
+  if (ahead) playTimer = setTimeout(watch, Number(ui('speed').value)); else stopPlaying();
+}
+function go(to) {
+  if (to < moves.length) { back(to); return; }
+  while (moves.length < to && ahead && !advance(ahead[0])) ahead = ahead.slice(1);
+  refresh();
+}
+ui('watch').onclick = () => {
+  if (playTimer) { stopPlaying(); return; }
+  if (!ahead) back(0);
+  ui('watch').textContent = 'Pause';
+  watch();
+};
+ui('slider').oninput = () => { stopPlaying(); go(Number(ui('slider').value)); };
+ui('slider').onchange = () => ui('slider').blur();   // the arrow keys move the demon again
+ui('speed').onchange = () => ui('speed').blur();
+
+const compact = text => text.replaceAll('*', 'G').replace(/(.)\1*/g, run => run[0] + (run.length > 1 ? run.length : '') + ' ').trim();
+// Moves as the solver writes them, spelt out or compact: U R D L (or arrows),
+// E, G or * (reset), Q or X (exit), H, each with a count if wanted; P, the
+// solver's mark for a piston's move, is skipped.
+function readMoves(text) {
+  let out = '';
+  const token = /([URDLEGQXHP*↑→↓←])(?:️)?(\d*)|[\s,;]+/giuy;
+  while (token.lastIndex < text.length) {
+    const at = token.lastIndex, m = token.exec(text);
+    if (!m) throw new Error(`"${text.slice(at, at + 12)}" is not a move. Use U R D L, E, G, Q and H, with a count if you like, as in D2.`);
+    if (!m[1]) continue;
+    const letter = { G:'*', X:'Q', '↑':'U', '→':'R', '↓':'D', '←':'L' }[m[1].toUpperCase()] || m[1].toUpperCase(), count = m[2] ? Number(m[2]) : 1;
+    if (!count) throw new Error(`${m[0]}: a count of 0 is not possible.`);
+    if (letter !== 'P') { if (out.length + count > 100000) throw new Error('This replay is longer than 100,000 moves.'); out += letter.repeat(count); }
+  }
+  if (!out) throw new Error('There are no moves here.');
+  return out;
+}
+// A replay: moves alone, or a route saved by the solver or copied with its level.
+function readReplay(text) {
+  const lines = text.replace(/^﻿/, '').split(/\r?\n/);
+  const field = name => lines.find(l => l.startsWith(name + ':'))?.slice(name.length + 1).trim();
+  if (field('Compact') === undefined && field('Level ID') === undefined) return { moves: readMoves(text.replace(/^﻿/, '').trim()) };
+  const legend = lines.findIndex(l => l.startsWith('U R D L:'));
+  const outside = TEMPERATURES.indexOf((field('Outside temperature') || 'neutral').toLowerCase());
+  if (outside < 0 || outside > 3) throw new Error('This replay starts at a temperature the player does not have.');
+  let cross = {};
+  try { cross = JSON.parse(field('Cross-level') || '{}'); } catch (_) {}
+  const id = field('Level ID');
+  return { moves: readMoves(field('Compact') || lines.slice(legend + 1).join(' ').trim()), id: id === '(none)' ? undefined : id, outside,
+    solved: (field('Solved levels') || '').split(',').map(s => s.trim()).filter(Boolean),
+    entered: Array.isArray(cross.entered) ? cross.entered : [],
+    // Starts the player does not have.
+    unlike: field('Exit start') ? 'just after leaving another level' : cross.on && cross.sides ? 'as entered from a given side' : field('Setup') ? 'with a setup of the solver' : '' };
+}
+function loadReplay(text) {
+  const note = (message, bad = false) => { ui('replay-note').textContent = message; ui('replay-note').classList.toggle('bad', bad); };
+  let replay;
+  try { replay = readReplay(text); } catch (error) { note(error.message, true); return; }
+  let item = current;
+  if (replay.id !== undefined && replay.id !== current?.id) {
+    item = levels.find(l => l.id === replay.id);
+    const set = item ? null : sets.find(s => s.load().some(l => l.id === replay.id));
+    if (set) { openSet(set); item = levels.find(l => l.id === replay.id); }
+    if (!item) { note(`This replay is for level ${nameId(replay.id)}. Open that level first.`, true); return; }
+  }
+  if (!item) { note('Open the level this replay is for first.', true); return; }
+  if (replay.outside !== undefined) ui('outside').value = replay.outside;
+  // Moves alone start as the current game did or, if that gets further, with nothing cleared before.
+  const nothing = { solved: [], entered: [] };
+  const starts = replay.solved ? [{ solved: replay.solved, entered: replay.entered }] : current === item && start ? [start, nothing] : [nothing];
+  const attempt = from => {
+    play(item, from);
+    for (const letter of replay.moves) {
+      const why = !frames.length ? 'this level cannot be played' : finished(now()) ? 'the level is already cleared' : advance(letter);
+      if (why) return why;
+    }
+    return '';
+  };
+  let why = attempt(starts[0]);
+  if (why && starts[1]) { const got = moves.length; why = attempt(starts[1]); if (moves.length <= got) why = attempt(starts[0]); }
+  const played = moves.length, end = now(), count = n => `${n} move${n === 1 ? '' : 's'}`;
+  const cleared = end && (finished(end) || (inWorld && end.solved.includes(item.id) && !frames[0].solved.includes(item.id)));
+  if (played) back(0); else refresh();
+  if (why) note(`Stopped after ${count(played)} of ${replay.moves.length}: move ${played + 1} (${SHOWN[replay.moves[played]]}) does not work here. ${why[0].toUpperCase() + why.slice(1)}${/[.!]$/.test(why) ? '' : '.'}`
+    + (replay.unlike ? ` The replay was saved starting ${replay.unlike}, which the player does not have.` : ''), true);
+  else note(`Loaded: ${count(played)} in ${nameOf(item)}${cleared ? ', which it clears' : ''}. Press Play to watch. Watching does not change your progress.`);
+}
+// The route shown, with what it needs to be played again, as the solver saves routes.
+function replayText() {
+  const route = moves + ahead, at = now(), first = frames[0];
+  const done = inWorld ? at.solved.includes(current.id) && !first.solved.includes(current.id) : finished(at);
+  const solvedBefore = inWorld ? first.solved : [], enteredBefore = inWorld ? first.entered.filter(id => id !== current.id) : [];
+  // The highest level above this one that the route goes to.
+  const own = levelEntry(current.id)?.path ?? '';
+  const above = [...new Set(frames.map(f => f.level))].filter(id => id !== current.id && own.startsWith(levelEntry(id)?.path + '/')).sort((a, b) => levelEntry(a).path.length - levelEntry(b).path.length);
+  const leaves = /[QH]/.test(route) || frames.some((f, k) => f.level !== current.id && k < frames.length - 1);
+  return [
+    `MXW solver ${done ? 'solution' : 'partial route'}${leaves ? ' (across levels)' : ''}`,
+    `Level: ${current.id}.mxw`, `Level ID: ${current.id}`,
+    `Outside temperature: ${TEMPERATURES[ui('outside').value]}`,
+    ...(solvedBefore.length ? [`Solved levels: ${solvedBefore.join(', ')}`] : []),
+    `Moves: ${route.length}`, `Compact: ${compact(route)}`,
+    'Found by: played by hand in MPDPlay.html',
+    ...(leaves || enteredBefore.length ? [`Cross-level: ${JSON.stringify({ on: leaves, top: above[0] || '', exclude: [], entered: enteredBefore, sides: 0, objective: 'clear', enter: '', solve: '' })}`] : []),
+    '', 'U R D L: moves. G: reset. E: enter. Q: exit. H: hint level. Compact: each letter with its repeat count, as in D2.',
+    '', route.replaceAll('*', 'G'), '',
+  ].join('\n');
+}
+async function copyText(text, what) {
+  let ok = true;
+  try { await navigator.clipboard.writeText(text); } catch (_) { ok = false; }
+  ui('replay-note').classList.remove('bad');
+  ui('replay-note').textContent = ok ? `${what} copied.` : 'The browser did not allow copying. Select the text in the box and copy it.';
+  if (!ok) { ui('replay-text').value = text; ui('replay-text').select(); }
+}
+ui('load-replay').onclick = () => { stopPlaying(); loadReplay(ui('replay-text').value); };
+ui('copy').onclick = () => copyText(compact(moves + ahead), 'Moves');
+ui('copy-replay').onclick = () => {
+  // With every state of the route at hand.
+  const at = moves.length;
+  stopPlaying(); go(at + ahead.length);
+  const text = replayText();
+  back(at);
+  copyText(text, 'Replay');
+};
 
 (function legend() {
   const normal = { top:'normal', right:'normal', bottom:'normal', left:'normal' };
@@ -641,7 +813,7 @@ startEngine().then(ready => {
     // Built without levels.
     ui('name').textContent = 'Open a level to start';
     say('Open .mxw level files, or a world folder with its structure.json, or drop them here. They stay on your device.');
-    document.querySelectorAll('.acts button, .pad button').forEach(b => { b.disabled = true; });
+    document.querySelectorAll('.controls button').forEach(b => { b.disabled = true; });
   }
 }).catch(error => { ui('name').textContent = 'The player could not start'; say(error.message); });
 </script>
