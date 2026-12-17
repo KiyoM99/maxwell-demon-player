@@ -6,4 +6,6 @@ A small hub level leads to the world packs: wC (wIL--) by M99, with C-3, C-4, C-
 
 Arrow keys or WASD move, E enters, Q exits, H opens the hint level, R resets, Z undoes, Y redoes, Shift+Z starts over.
 
+A level opens in the list once you have entered it in play. Your progress and every step are kept in your browser, so you go on where you were; download the save to keep it or to move it to another device.
+
 This is an unofficial fan project, not connected with the game's developer. The rules are a reimplementation and may differ from the game.
