@@ -34,9 +34,10 @@
   .top select { min-height:40px; margin-left:6px; padding:4px 8px; border:1px solid var(--line); border-radius:8px; background:var(--paper); }
   #path { color:var(--soft); }
   #forget { margin-top:10px; width:100%; }
-  #board-wrap { background:var(--paper); border:2px solid transparent; border-radius:10px; padding:12px; overflow:auto; text-align:center; }
+  #board-wrap { background:var(--paper); border:2px solid transparent; border-radius:10px; padding:12px; overflow:hidden; }
   #board-wrap.won { border-color:var(--win); }
-  canvas { vertical-align:top; }
+  canvas { vertical-align:top; } #board.movable { cursor:grab; } #board.dragged { cursor:grabbing; }
+  .view { display:flex; gap:6px; } .view button { min-width:40px; padding:6px 10px; }
   #status { min-height:1.5em; margin:10px 0; }
   #status.won { color:var(--win); font-weight:600; }
   .controls { display:flex; flex-wrap:wrap; gap:16px 24px; align-items:center; }
@@ -88,6 +89,11 @@
   <main>
     <div class="top">
       <div><h2 id="name">Loading…</h2><div id="path"></div></div>
+      <div class="view">
+        <button id="zoom-out" aria-label="Zoom out" title="Zoom out (-)">−</button>
+        <button id="zoom-in" aria-label="Zoom in" title="Zoom in (+)">+</button>
+        <button id="whole" title="V">Whole board</button>
+      </div>
       <label id="outside-label">Entered at<select id="outside"><option value="0">neutral</option><option value="1">hot</option><option value="2">cold</option><option value="3">green</option></select></label>
     </div>
     <div id="board-wrap"><canvas id="board" role="img" aria-label="Level board"></canvas></div>
@@ -487,25 +493,110 @@ function refresh(text, good = false) {
   ui('route').replaceChildren(arrows(moves) + ' ', rest);
   ui('route').scrollTop = rest.offsetTop - ui('route').clientHeight / 2;
   const list = `${at?.level} ${current.id} ${[...solved].join()}`;
+  cam.pan = null;   // back to the demons
   if (list !== listed) { listed = list; showCredit(at?.level ?? current.id); renderLevels(); }
   draw();
 }
 
 // ---------- The board ----------
-function draw() {
-  if (!level) { canvas.width = canvas.height = 0; return; }
-  const shown = now(), { width, height } = shown ? shown.view : level;
+// The camera: the cell size and the cell the middle of the view is at. In a
+// world, as in the game, and on a board too large to read whole, it is at a
+// medium size on the demons, further out when they need it to be all in view.
+// Any other board is shown whole.
+const cam = { level: null, ts: 0, x: 0, y: 0, zoom: 0, pan: null, to: null, frame: 0 };
+const MAX_CELL = 96;
+const between = (v, low, high) => Math.max(low, Math.min(high, v));
+function measure() {
+  const at = now(), { width, height } = at ? at.view : level, wrap = ui('board-wrap');
+  const room = wrap.clientWidth - 2 * parseFloat(getComputedStyle(wrap).paddingLeft), tall = Math.max(260, innerHeight - 330);
+  let fit = Math.min(56, room / width, tall / height);
+  if (fit > 8) fit = Math.floor(fit);
+  const world = levelEntry(at?.level ?? current.id)?.kind === 'world', medium = between(Math.floor(room / 10), 32, 48);
+  const follows = fit < medium && (world || fit < 26), size = follows ? medium : fit;
+  const box = demonBox(Infinity, Infinity, 1);
+  // A cell and a half is left free around the demons.
+  const usual = !follows || !box ? size : Math.max(fit, Math.min(size, Math.floor(Math.min(room / (box[2] - box[0] + 4), tall / (box[3] - box[1] + 4)))));
+  const ts = cam.zoom ? between(cam.zoom, fit, MAX_CELL) : usual;
+  return { width, height, room, tall: Math.min(tall, Math.ceil(height * Math.max(ts, size))), fit, usual, ts };
+}
+// Left, top, right and bottom of the demons' cells' middles, or of the first
+// ones that are in view together at cell size `ts`; null without demons.
+function demonBox(room, tall, ts) {
+  const at = now();
+  if (!at) return null;
+  const s = at.state, grid = at.view.model.view;
+  let box = null;
+  for (const cell of s.demons) {
+    if (cell < 0) continue;
+    const x = cell % grid.width - grid.offsetX - s.shift[0] + 0.5, y = Math.floor(cell / grid.width) - grid.offsetY - s.shift[1] + 0.5;
+    const more = box ? [Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x), Math.max(box[3], y)] : [x, y, x, y];
+    if (!box || ((more[2] - more[0] + 1) * ts <= room && (more[3] - more[1] + 1) * ts <= tall)) box = more;
+  }
+  return box;
+}
+function demonsAt(m) {
+  const box = demonBox(m.room, m.tall, m.ts);
+  return box ? [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2] : [m.width / 2, m.height / 2];
+}
+// Where the view's middle can be: never past the board's edge.
+function inside(m, [x, y]) {
+  const along = (v, size, view) => size * m.ts <= view ? size / 2 : between(v, view / 2 / m.ts, size - view / 2 / m.ts);
+  return [along(x, m.width, m.room), along(y, m.height, m.tall)];
+}
+// Draws the board, with the camera going to where it should be (at once with `jump`).
+function draw(jump = false) {
+  cancelAnimationFrame(cam.frame);
+  if (!level) { canvas.width = canvas.height = 0; cam.level = null; for (const b of document.querySelectorAll('.view button')) b.disabled = true; return; }
+  const id = now()?.level ?? current.id;
+  if (cam.level !== id) { cam.level = id; cam.zoom = 0; cam.pan = null; jump = true; }
+  const m = measure(), [x, y] = inside(m, cam.pan || demonsAt(m));
+  if (cam.pan) cam.pan = [x, y];
+  cam.to = { ts: m.ts, x, y };
+  const movable = m.width * m.ts > m.room || m.height * m.ts > m.tall;
+  canvas.classList.toggle('movable', movable); canvas.style.touchAction = movable ? 'none' : 'pan-x pan-y';
+  ui('zoom-out').disabled = m.ts <= m.fit; ui('zoom-in').disabled = m.ts >= MAX_CELL;
+  ui('whole').textContent = m.ts <= m.fit && m.usual > m.fit ? 'Follow demons' : 'Whole board';
+  ui('whole').disabled = m.ts <= m.fit && m.usual <= m.fit;
+  if (jump || document.hidden || matchMedia('(prefers-reduced-motion:reduce)').matches) { Object.assign(cam, cam.to); paint(m); return; }
+  let last = performance.now();
+  const step = time => {
+    const part = 1 - Math.exp(-Math.max(0, time - last) / 70), far = Math.max(Math.abs(cam.to.x - cam.x), Math.abs(cam.to.y - cam.y)) * cam.to.ts + Math.abs(cam.to.ts - cam.ts);
+    last = time;
+    if (far < 0.5) Object.assign(cam, cam.to);
+    else for (const k of ['ts', 'x', 'y']) cam[k] += (cam.to[k] - cam[k]) * part;
+    paint(m);
+    if (far >= 0.5) cam.frame = requestAnimationFrame(step);
+  };
+  step(last);
+}
+// To cell size `ts`; about the point `at` of the canvas if the view was moved by hand, else about the demons.
+function zoomTo(ts, at = null, jump = false) {
+  if (!level) return;
+  const was = measure(), next = between(ts, was.fit, MAX_CELL);
+  if (at && cam.pan) cam.pan = [0, 1].map(k => cam.pan[k] + (at[k] - [was.room, was.tall][k] / 2) * (1 / was.ts - 1 / next));
+  cam.zoom = next;
+  draw(jump);
+}
+function wholeBoard() {
+  if (!level) return;
+  const m = measure();
+  cam.pan = null; cam.zoom = m.ts <= m.fit ? 0 : m.fit;
+  draw();
+}
+function paint({ width, height, room, tall }) {
+  const shown = now(), ts = cam.ts, ratio = window.devicePixelRatio || 1;
   extra.solvedLevels = new Set(shown?.solved);
-  const room = ui('board-wrap').clientWidth - 2 * parseFloat(getComputedStyle(ui('board-wrap')).paddingLeft);
-  const ts = Math.max(14, Math.min(56, Math.floor(room / width), Math.floor(Math.max(260, innerHeight - 330) / height)));
-  const ratio = window.devicePixelRatio || 1, w = width * ts, h = height * ts;
-  canvas.width = Math.round(w * ratio); canvas.height = Math.round(h * ratio);
-  canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
-  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  const w = Math.round(room * ratio), h = Math.round(tall * ratio);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; canvas.style.width = room + 'px'; canvas.style.height = tall + 'px'; }
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, w, h);
+  const left = Math.round((room / 2 - cam.x * ts) * ratio) / ratio, top = Math.round((tall / 2 - cam.y * ts) * ratio) / ratio;
+  ctx.setTransform(ratio, 0, 0, ratio, left * ratio, top * ratio);
+  const inView = (x, y) => x + ts * 1.5 > -left && x - ts / 2 < room - left && y + ts * 1.5 > -top && y - ts / 2 < tall - top;
+  const tileAt = (x, y, tile) => { if (inView(x, y)) drawTileAt(ctx, x, y, ts, tile()); };
   ctx.fillStyle = 'rgba(0,0,0,0.20)';
-  for (let y = 0; y <= height; y++) for (let x = 0; x <= width; x++) { ctx.beginPath(); ctx.arc(x*ts, y*ts, Math.max(1, ts*0.042), 0, Math.PI*2); ctx.fill(); }
+  for (let y = 0; y <= height; y++) for (let x = 0; x <= width; x++) if (inView(x * ts, y * ts)) { ctx.beginPath(); ctx.arc(x*ts, y*ts, Math.max(1, ts*0.042), 0, Math.PI*2); ctx.fill(); }
   if (!shown) {
-    level.tiles.forEach((tile, i) => { if (tile.type !== 'empty') drawTileAt(ctx, i % level.width * ts, Math.floor(i / level.width) * ts, ts, tile); });
+    level.tiles.forEach((tile, i) => { if (tile.type !== 'empty') tileAt(i % level.width * ts, Math.floor(i / level.width) * ts, () => tile); });
     return;
   }
   // Cells are of the engine's grid, which is larger than the map when its border can move.
@@ -524,27 +615,17 @@ function draw() {
     }
     return out;
   };
-  model.blocks.forEach((_, i) => { if (s.positions[i] >= 0 && !held.has(i)) drawTileAt(ctx, ...place(s.positions[i]), ts, tile(i)); });
-  s.demons.forEach((cell, j) => { if (cell >= 0 && !heldDemons.has(j)) drawTileAt(ctx, ...place(cell), ts, demon(j)); });
+  model.blocks.forEach((_, i) => { if (s.positions[i] >= 0 && !held.has(i)) tileAt(...place(s.positions[i]), () => tile(i)); });
+  s.demons.forEach((cell, j) => { if (cell >= 0 && !heldDemons.has(j)) tileAt(...place(cell), () => demon(j)); });
   // Last, so that a demon or a block on one does not hide it.
   for (const cell of model.starts) drawStart(ctx, ...place(cell, [0, 0]), ts);
   if (s.goal >= 0) { const [x, y] = place(s.goal); drawHexagon(ctx, x + ts/2, y + ts/2, ts*0.32, '#1d5fd6', Math.max(2, ts*0.06)); }
-  follow(s.demons.filter(c => c >= 0).map(c => place(c)), ts);
 }
 
 // A starting point: a dashed ring, wider than a demon (they move with the border, so always at the same place here).
 function drawStart(c2d, x, y, ts) {
   c2d.save(); c2d.setLineDash([ts*0.09, ts*0.07]); c2d.strokeStyle = '#7a4bb0'; c2d.lineWidth = Math.max(1.5, ts*0.05);
   c2d.beginPath(); c2d.arc(x + ts/2, y + ts/2, ts*0.34, 0, Math.PI*2); c2d.stroke(); c2d.restore();
-}
-
-// On a board larger than its box, keeps the first demon a few cells from the edges.
-function follow(demons, ts) {
-  const wrap = ui('board-wrap');
-  if (!demons.length || wrap.scrollWidth <= wrap.clientWidth) return;
-  const x = canvas.offsetLeft - wrap.offsetLeft + demons[0][0], margin = Math.min(ts * 4, wrap.clientWidth / 3);
-  if (x - margin < wrap.scrollLeft) wrap.scrollLeft = x - margin;
-  else if (x + ts + margin > wrap.scrollLeft + wrap.clientWidth) wrap.scrollLeft = x + ts + margin - wrap.clientWidth;
 }
 
 // ---------- Opening levels ----------
@@ -655,6 +736,9 @@ addEventListener('keydown', e => {
   if (key === 'z' || key === 'y') stopPlaying();
   if (key === 'z') e.shiftKey ? back(0) : back(moves.length - 1);
   else if (key === 'y') { if (ahead) move(ahead[0], true); }
+  else if (key === 'v') wholeBoard();
+  else if (key === '+' || key === '=') ui('zoom-in').click();
+  else if (key === '-') ui('zoom-out').click();
   else if (key in KEYS) move(KEYS[key]);
   else return;
   e.preventDefault();
@@ -671,7 +755,36 @@ ui('forget').onclick = () => {
   if (current) play(current);
 };
 ui('search').oninput = renderLevels;
-addEventListener('resize', draw);
+addEventListener('resize', () => draw(true));
+const ZOOM_STEP = 1.25;
+ui('zoom-in').onclick = () => { if (level) zoomTo(measure().ts * ZOOM_STEP); };
+ui('zoom-out').onclick = () => { if (level) zoomTo(measure().ts / ZOOM_STEP); };
+ui('whole').onclick = wholeBoard;
+// On the board: the wheel zooms, dragging moves the view, two fingers do both.
+const fingers = new Map();
+const onBoard = e => { const box = canvas.getBoundingClientRect(); return [e.clientX - box.left, e.clientY - box.top]; };
+canvas.addEventListener('wheel', e => {
+  if (!level || e.ctrlKey) return;
+  e.preventDefault();
+  zoomTo(measure().ts * Math.exp(-between(e.deltaY * (e.deltaMode ? 30 : 1), -120, 120) / 600), onBoard(e), true);
+}, { passive: false });
+canvas.addEventListener('pointerdown', e => {
+  if (!level || e.button) return;
+  fingers.set(e.pointerId, onBoard(e)); canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('pointermove', e => {
+  if (!fingers.has(e.pointerId) || fingers.size > 2) return;
+  const middle = () => { const all = [...fingers.values()]; return [0, 1].map(k => all.reduce((sum, p) => sum + p[k], 0) / all.length); };
+  const apart = () => { const [a, b] = [...fingers.values()]; return b ? Math.hypot(a[0] - b[0], a[1] - b[1]) : 1; };
+  const was = middle(), gap = apart();
+  fingers.set(e.pointerId, onBoard(e));
+  const to = middle(), ts = measure().ts;
+  if (fingers.size < 2 && !canvas.classList.contains('movable')) return;
+  canvas.classList.add('dragged');
+  cam.pan = [cam.x - (to[0] - was[0]) / ts, cam.y - (to[1] - was[1]) / ts];
+  if (fingers.size === 2 && gap) zoomTo(ts * apart() / gap, to, true); else draw(true);
+});
+for (const end of ['pointerup', 'pointercancel']) canvas.addEventListener(end, e => { fingers.delete(e.pointerId); if (!fingers.size) canvas.classList.remove('dragged'); });
 
 // ---------- Replays ----------
 // The moves played and those ahead are one route; the slider and Play go along it.
@@ -833,7 +946,7 @@ startEngine().then(ready => {
     // Built without levels.
     ui('name').textContent = 'Open a level to start';
     say('Open .mxw level files, or a world folder with its structure.json, or drop them here. They stay on your device.');
-    document.querySelectorAll('.controls button').forEach(b => { b.disabled = true; });
+    document.querySelectorAll('.controls button, .view button').forEach(b => { b.disabled = true; });
   }
 }).catch(error => { ui('name').textContent = 'The player could not start'; say(error.message); });
 </script>
