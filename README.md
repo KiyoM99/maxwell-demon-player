@@ -2,7 +2,7 @@
 
 Plays levels of Maxwell's Puzzling Demon in the browser: https://kiyom99.github.io/maxwell-demon-player/
 
-It comes with wD, the levels of the first Maxwell's Puzzling Demon Tournament (MaxCup), by toorun. You can also open your own `.mxw` files, or a world folder with its `structure.json` to move between levels. The files stay on your device.
+It comes with wD, the MaxCup levels by toorun (D-7 is based on a level by M99, D-10 on a prototype by 普通的解谜人). You can also open your own `.mxw` files, or a world folder with its `structure.json` to move between levels. The files stay on your device.
 
 Arrow keys or WASD move, E enters, Q exits, H opens the hint level, R resets, Z undoes, Y redoes, Shift+Z starts over.
 
