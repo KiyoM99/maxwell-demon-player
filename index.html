@@ -507,7 +507,8 @@ let start = null, keeping = true;
 // number: 0 off, or the priority, 1 to 3, plus 4 if newly purple blocks stay.
 const purpleRule = () => { const priority = Number(ui('purple').value); return priority && priority + (ui('purple-stays').checked ? 4 : 0); };
 function choosePurple(rule) { ui('purple').value = rule & 3; ui('purple-stays').checked = rule > 4; ui('purple-stays').disabled = !rule; }
-// False on the public page: neither option is offered, and purple beats all where a set says nothing.
+// False on the public page: neither option is offered, purple beats all where a set says nothing, and the
+// key does not explain purple: players find the rule out by playing.
 const PURPLE_OPTIONS = false;
 const ownPurple = item => {
   const priority = openSetIs?.purple?.[item.id];
@@ -1344,7 +1345,7 @@ ui('copy-replay').onclick = () => {
     ['Demon', { type: 'player_start' }], ['Hot demon, cannot move', { type: 'player_start', temperature: 'hot' }],
     ['Starting point', 'start'], ['Goal', 'goal'], ['Block', block()], ['Hot', block({ temperature: 'hot' })], ['Cold', block({ temperature: 'cold' })],
     ['Green, not undone by reset', block({ temperature: 'green' })],
-    ...(sets.some(s => s.purple) ? [['Purple (custom, not in the game): goes back to its place when E takes you into a level, and on reset', block({ temperature: 'purple' })]] : []),
+    ...(sets.some(s => s.purple) ? [[`Purple (custom, not in the game)${PURPLE_OPTIONS ? ': goes back to its place when E takes you into a level, and on reset' : ''}`, block({ temperature: 'purple' })]] : []),
     ['Pinned in place', block({ fixed: true })],
     ['Fixed in the file, but no pin: moves', block({ pinless: true })],
     ['Glass, holds no heat', block({ form: 'glass' })], ['Sticky side', block({ edges: { ...normal, left: 'sticky' } })],
