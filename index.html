@@ -782,6 +782,8 @@ function choosePurple(rule) { ui('purple').value = rule & 3; ui('purple-stays').
 // False on the public page: neither option is offered, purple beats all where a set says nothing, and the
 // key does not explain purple: players find the rule out by playing.
 const PURPLE_OPTIONS = false;
+// False on the public page: the temperature a picked level is entered at is not offered, it is neutral.
+const ENTRY_OPTION = false;
 const ownPurple = item => {
   const priority = openSetIs?.purple?.[item.id];
   return priority ? priority + (openSetIs.purpleStays?.includes(item.id) ? 4 : 0) : !PURPLE_OPTIONS ? 3 : levelEntry(item.id) ? purpleRule() : 0;
@@ -790,6 +792,7 @@ const hasPurple = item => levelEntry(item.id) ? levels.some(l => l.purple && lev
 const here = progress => [...progress].filter(id => levels.some(l => l.id === id));
 // `purple`: the rule for purple, else the level's own.
 function play(item, from = null, purple = ownPurple(item)) {
+  if (!ENTRY_OPTION && !from) ui('outside').value = 0;   // a replay (`from`) keeps its own
   choosePurple(purple);
   const text = setUp(item, from || { solved: here(solved), entered: here(entered) }, !from);
   if (keeping) beginRun();
@@ -804,16 +807,17 @@ function resume() {
   const route = routeOf(last.steps), was = { solved: here(solved), entered: here(entered) };
   ui('outside').value = last.outside; choosePurple(last.purple);
   setUp(item, last, true);
+  const fits = ENTRY_OPTION || !last.outside;   // else it was begun when the page still offered the choice
   const played = frames.length && route.done.every(letter => !finished(now()) && !advance(letter));
   const same = (a, b) => a.length === b.length && a.every(id => b.includes(id));
-  if (played && (!inWorld || (same(here(now().solved), was.solved) && same(here(now().entered), was.entered)))) {
+  if (played && fits && (!inWorld || (same(here(now().solved), was.solved) && same(here(now().entered), was.entered)))) {
     run = last; tail = null; ahead = route.undone;
     refresh(moves ? `Going on where you were, after ${moves.length} move${moves.length === 1 ? '' : 's'}.` : 'Use the arrow keys or WASD to move.');
     return true;
   }
   const at = levels.find(l => l.id === now()?.level) || item;
   play(isOpen(at) ? at : levels[0]);
-  if (last.steps && frames.length) say(`${nameId(now().level)} starts again: ${played ? 'your progress changed elsewhere' : 'your last steps no longer work, as the level was changed'}.`);
+  if (last.steps && frames.length) say(`${nameId(now().level)} starts again: ${!fits ? 'levels are now always entered neutral' : played ? 'your progress changed elsewhere' : 'your last steps no longer work, as the level was changed'}.`);
   return true;
 }
 // Opens a level with what was cleared and entered before; returns what to say.
@@ -962,8 +966,9 @@ function refresh(text, good = false) {
   say(text || (won ? `Cleared in ${count}.` : count), won || good);
   ui('name').textContent = at && at.level !== current.id ? nameId(at.level) : nameOf(current);
   ui('path').textContent = inWorld && at ? (levelEntry(at.level)?.path || '') : '';
-  ui('outside-label').hidden = !!at && at.level !== current.id;
-  ui('purple-label').hidden = ui('stays-label').hidden = !hasPurple(current) || !PURPLE_OPTIONS || ui('outside-label').hidden;
+  const walked = !!at && at.level !== current.id;   // into another level: its door says how it is entered
+  ui('outside-label').hidden = walked || !ENTRY_OPTION;
+  ui('purple-label').hidden = ui('stays-label').hidden = !hasPurple(current) || !PURPLE_OPTIONS || walked;
   ui('board-wrap').classList.toggle('won', won);
   for (const b of document.querySelectorAll('[data-move]')) b.disabled = !at || won || !!endless;
   ui('exit').hidden = ui('hint').hidden = !inWorld;
@@ -1343,7 +1348,8 @@ const unpack = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
 const examples = () => ['Push', 'Heat', 'Sticky'].map((title, k) => ({ id: 'example-' + title.toLowerCase(), title, bytes: engine.example(k) }));
 let sets = JSON.parse(ui('built-in').textContent).map(s => ({ ...s, load: s.examples ? examples : () => Object.entries(s.levels).map(([id, data]) => ({ id, title: s.names?.[id], bytes: unpack(data) })) }));
 function listSets() {
-  ui('category-label').hidden = ui('world-label').hidden = ui('set-label').hidden = ui('search').hidden = ui('levels').hidden = ui('outside-label').hidden = !sets.length;
+  ui('category-label').hidden = ui('world-label').hidden = ui('set-label').hidden = ui('search').hidden = ui('levels').hidden = !sets.length;
+  ui('outside-label').hidden = !sets.length || !ENTRY_OPTION;
   ui('set').replaceChildren(...sets.map((s, k) => new Option(s.title, k))); }
 // The set's credit, or that of the world the level shown is in.
 let openSetIs = null;
