@@ -145,7 +145,7 @@
         <button data-move="H" id="hint" hidden>Hint level<kbd>H</kbd></button>
         <button data-move="*">Reset<kbd>R</kbd></button>
         <button id="undo" title="Shift+Z: back to the last E">Undo<kbd>Z</kbd></button>
-        <button id="redo">Redo<kbd>Y</kbd></button>
+        <button id="redo" title="Shift+Y: on to the next E">Redo<kbd>Y</kbd></button>
         <button id="restart">Start over</button>
       </div>
     </div>
@@ -1004,6 +1004,11 @@ function back(to) {
 const undo = () => back(moves.length - (endless ? 0 : 1));
 // To just after the last E; when that E is the last move, the one before it; with none, the start. As in the solver.
 const undoToEnter = () => back((endless ? moves : moves.slice(0, -1)).lastIndexOf('E') + 1);
+// The way back from there: to just after the next E of the moves undone; with none, to the last of them.
+function redoToEnter() {
+  if (endless) { move(ahead[0], true); return; }   // says why not
+  if (ahead) go(moves.length + (ahead.indexOf('E') + 1 || ahead.length));
+}
 let listed = '';
 function refresh(text, good = false) {
   const at = now(), won = !!at && finished(at), n = moves.length;
@@ -1471,7 +1476,7 @@ addEventListener('keydown', e => {
   if (key === 'enter' && e.target.closest('button, summary')) return;   // presses what has the focus
   if (key === 'z' || key === 'y') stopPlaying();
   if (key === 'z') e.shiftKey ? undoToEnter() : undo();
-  else if (key === 'y') { if (ahead) move(ahead[0], true); }
+  else if (key === 'y') { if (e.shiftKey) redoToEnter(); else if (ahead) move(ahead[0], true); }
   else if (key === 'v') wholeBoard();
   else if (key === '+' || key === '=') ui('zoom-in').click();
   else if (key === '-') ui('zoom-out').click();
