@@ -6,7 +6,7 @@ A small hub level leads to the world packs: wC (wIL--) by M99, with C-3, C-4, C-
 
 Arrow keys or WASD move, E enters, Q exits, H opens the hint level, R resets, Z undoes, Y redoes, Shift+Z goes back to just after the last E (to the start if there is none), Shift+Y on to just after the next E (to the last move if there is none).
 
-Tick **Piston moves** (by the replay's Play button) to see each move's pistons act one at a time. A move whose pistons would go round forever cannot be made, as in the game; the page says so and shows them going round until you undo it (Z).
+Tick **Piston moves** (by the Play button over the board) to see each move's pistons act one at a time. A move whose pistons would go round forever cannot be made, as in the game; the page says so and shows them going round until you undo it (Z).
 
 A level opens in the list once you have entered it in play. Your progress and every step are kept in your browser, so you go on where you were; download the save to keep it or to move it to another device.
 

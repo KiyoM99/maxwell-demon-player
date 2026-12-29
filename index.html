@@ -64,13 +64,16 @@
   .bar { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
   .bar input[type=range] { flex:1; min-width:60px; accent-color:var(--accent); }
   .bar select { min-height:40px; padding:4px 8px; border:1px solid var(--line); border-radius:8px; background:var(--paper); }
+  /* Over the board, as high whatever is played: the board under it must not move. */
+  #player { margin-bottom:12px; }
+  #route-line { flex:1 1 100%; min-width:0; height:1.5em; position:relative; overflow:auto hidden; white-space:nowrap; scrollbar-width:none; }
   #watch { min-width:5em; }
   #position { font-variant-numeric:tabular-nums; white-space:nowrap; }
   .check { display:flex; align-items:center; gap:6px; white-space:nowrap; cursor:pointer; }
   .check input { accent-color:var(--accent); }
   #route { margin:8px 0; overflow-wrap:anywhere; max-height:6em; overflow:auto; position:relative; }
   #levels .world { font-weight:700; }
-  #route span { color:var(--soft); opacity:.6; }
+  #route span, #route-line span { color:var(--soft); opacity:.6; }
   #replay-text { width:100%; margin-bottom:8px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--paper); color:inherit; font:inherit; resize:vertical; }
   #replay-note { min-height:1.5em; margin:8px 0 0; } #replay-note.bad { color:#a3301a; }
   #issues { margin:12px 0 0; padding-left:20px; }
@@ -82,6 +85,7 @@
     .page { grid-template-columns:minmax(0,1fr); padding:10px; }
     main { order:-1; } #levels { max-height:320px; }
     #board-wrap { padding:0; } #status { margin:8px 0; }
+    #player { gap:4px 8px; margin-bottom:8px; } #player input[type=range] { min-width:30px; } #player .check { order:1; } #route-line { flex:1 1 50%; }
     .controls { align-items:center; } .controls kbd { display:none; }
     /* Every key keeps its place when Exit and Hint are not there. */
     .controls .acts { flex:0 1 178px; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); grid-auto-rows:44px; }
@@ -131,6 +135,14 @@
       <label id="purple-label" hidden title="A custom rule, not in the game. Purple is the opposite of green: leaving a level through a level block (E) first puts everything purple back where reset would. The number says who wins when its place is taken.">Purple<select id="purple"><option value="0">off: like neutral</option><option value="1">1: weaker than all</option><option value="2">2: beats all but green</option><option value="3">3: beats all</option></select></label>
       <label id="stays-label" class="check" hidden title="With the purple rule. Ticked: what has turned purple since you last entered stays where it is when you enter (E), and is saved there as purple. Not ticked: it goes back to where it was, with the colour it had. Reset is the same either way."><input type="checkbox" id="purple-stays"> Newly purple blocks stay</label>
     </div>
+    <div class="bar" id="player" role="group" aria-label="Replay">
+      <button id="watch" disabled>Play</button>
+      <input id="slider" type="range" min="0" max="0" value="0" aria-label="Position in the replay" disabled>
+      <output id="position">0 / 0</output>
+      <select id="speed" aria-label="Speed"><option value="900">Slow</option><option value="350" selected>Normal</option><option value="100">Fast</option></select>
+      <label class="check" title="Each move shows its piston moves one at a time: the board after the demons' step, then after each piston move. A move that never ends (its pistons go round a loop) is shown going round it, ticked or not, until you undo it."><input type="checkbox" id="piston-steps"> Piston moves</label>
+      <div id="route-line" aria-hidden="true"></div>
+    </div>
     <div id="board-wrap"><canvas id="board" role="img" aria-label="Level board"></canvas></div>
     <div id="status" role="status"></div>
     <ul id="issues" hidden></ul>
@@ -154,13 +166,6 @@
     </div>
     <section id="replay">
       <h3>Replay</h3>
-      <div class="bar">
-        <button id="watch" disabled>Play</button>
-        <input id="slider" type="range" min="0" max="0" value="0" aria-label="Position in the replay" disabled>
-        <output id="position">0 / 0</output>
-        <select id="speed" aria-label="Speed"><option value="900">Slow</option><option value="350" selected>Normal</option><option value="100">Fast</option></select>
-        <label class="check" title="Each move shows its piston moves one at a time: the board after the demons' step, then after each piston move. A move that never ends (its pistons go round a loop) is shown going round it, ticked or not, until you undo it."><input type="checkbox" id="piston-steps"> Piston moves</label>
-      </div>
       <p id="route"></p>
       <textarea id="replay-text" rows="3" spellcheck="false" aria-label="Replay to load" placeholder="Paste moves here, such as D2 L3 R2 U E, or a saved solution"></textarea>
       <div class="acts">
@@ -1016,6 +1021,13 @@ function redoToEnter() {
   if (endless) { move(ahead[0], true); return; }   // says why not
   if (ahead) go(moves.length + (ahead.indexOf('E') + 1 || ahead.length));
 }
+// Scrolls both to where play is.
+function followRoute() {
+  const all = ui('route'), line = ui('route-line');
+  all.scrollTop = all.lastChild.offsetTop - all.clientHeight / 2;
+  line.scrollLeft = line.lastChild.offsetLeft - line.clientWidth / 2;
+}
+new ResizeObserver(() => { if (ui('route').lastChild) followRoute(); }).observe(ui('route-line'));
 let listed = '';
 function refresh(text, good = false) {
   const at = now(), won = !!at && finished(at), n = moves.length;
@@ -1046,10 +1058,10 @@ function refresh(text, good = false) {
   ui('copy').disabled = ui('copy-replay').disabled = ui('watch').disabled = ui('slider').disabled = !total;
   ui('slider').max = total; ui('slider').value = n;
   ui('position').textContent = `${n} / ${total}`;
-  const arrows = text => [...text].map(m => SHOWN[m]).join(' '), rest = document.createElement('span');
-  rest.textContent = arrows(ahead);
-  ui('route').replaceChildren(arrows(moves) + ' ', rest);
-  ui('route').scrollTop = rest.offsetTop - ui('route').clientHeight / 2;
+  const arrows = text => [...text].map(m => SHOWN[m]).join(' '), done = arrows(moves) + ' ', next = arrows(ahead);
+  // All of the route in the replay's section, and one line of it over the board, about where play is.
+  for (const id of ['route', 'route-line']) ui(id).replaceChildren(done, Object.assign(document.createElement('span'), { textContent: next }));
+  followRoute();
   const list = `${at?.level} ${current.id} ${[...solved].join()} ${[...entered].join()}`;
   cam.pan = null;   // back to the demons
   if (list !== listed) { listed = list; showCredit(at?.level ?? current.id); renderLevels(); }
@@ -1099,7 +1111,7 @@ function measure() {
   const at = inSight(), { width, height } = at ? at.view : level, wrap = ui('board-wrap'), area = playArea(at);
   const room = wrap.clientWidth - 2 * parseFloat(getComputedStyle(wrap).paddingLeft);
   // On a phone, what is left with the arrows still on the screen (44: the status line).
-  const above = phone.matches ? wrap.getBoundingClientRect().top + scrollY + ui('pad-row').offsetHeight + 44 : 330;
+  const above = phone.matches ? wrap.getBoundingClientRect().top + scrollY + ui('pad-row').offsetHeight + 44 : 342 + ui('player').offsetHeight;
   const tall = Math.max(260, innerHeight - above), ratio = window.devicePixelRatio || 1;
   const fitting = (w, h) => { const ts = Math.min(phone.matches ? 72 : 56, room / w, tall / h); return ts > 8 ? Math.floor(ts * ratio) / ratio : ts; };
   const least = fitting(width, height), fit = fitting(area[2] - area[0], area[3] - area[1]);
@@ -1702,9 +1714,10 @@ function loadReplay(text) {
   const played = moves.length, end = now(), count = n => `${n} move${n === 1 ? '' : 's'}`;
   const cleared = end && (finished(end) || (inWorld && end.solved.includes(item.id) && !frames[0].solved.includes(item.id)));
   if (played) back(0); else refresh();
+  if (played) scrollTo(0, 0);   // to the board, and to Play over it
   if (why) note(`Stopped after ${count(played)} of ${replay.moves.length}: move ${played + 1} (${SHOWN[replay.moves[played]]}) does not work here. ${why[0].toUpperCase() + why.slice(1)}${/[.!]$/.test(why) ? '' : '.'}`
     + (replay.unlike ? ` The replay was saved starting ${replay.unlike}, which the player does not have.` : ''), true);
-  else note(`Loaded: ${count(played)} in ${nameOf(item)}${cleared ? ', which it clears' : ''}. Press Play to watch. Watching does not change your progress.`);
+  else note(`Loaded: ${count(played)} in ${nameOf(item)}${cleared ? ', which it clears' : ''}. Press Play, over the board, to watch. Watching does not change your progress.`);
 }
 // The route shown, with what it needs to be played again, as the solver saves routes.
 function replayText() {
