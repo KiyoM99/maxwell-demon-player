@@ -47,6 +47,8 @@
   .view { display:flex; gap:6px; } .view button { min-width:40px; padding:6px 10px; }
   #status { min-height:1.5em; margin:10px 0; }
   #status.won { color:var(--win); font-weight:600; }
+  #watching { display:flex; flex-wrap:wrap; align-items:center; gap:6px 14px; margin:8px 0; padding:8px 12px; border:1px solid var(--accent); border-radius:8px; background:var(--paper); }
+  #watching[hidden] { display:none; } #watching-text { flex:1 1 14em; }
   /* The arrows at the left and the other keys at the right, under the board, for two thumbs. */
   .controls { display:flex; gap:10px; align-items:flex-end; justify-content:space-between; user-select:none; -webkit-user-select:none; }
   .controls button { min-height:44px; border-radius:9px; touch-action:manipulation; }
@@ -132,6 +134,7 @@
     <div id="board-wrap"><canvas id="board" role="img" aria-label="Level board"></canvas></div>
     <div id="status" role="status"></div>
     <ul id="issues" hidden></ul>
+    <div id="watching" hidden><span id="watching-text"></span><button id="watching-back">Back to your game</button></div>
     <div class="controls" id="pad-row">
       <div class="pad">
         <button data-move="U" aria-label="Up">↑</button>
@@ -783,6 +786,7 @@ function worldFrame(data) {
 }
 // `from`: what was cleared and entered before, for a replay, which leaves the progress kept alone.
 let start = null, keeping = true;
+let gameIn = null;   // the level the player's own game is in, while a replay is open
 // The custom rule for purple. A set says which its levels are for; any other
 // level opens with it off, and a world keeps what was chosen. The rule is a
 // number: 0 off, or the priority, 1 to 3, plus 4 if newly purple blocks stay.
@@ -801,6 +805,9 @@ const hasPurple = item => levelEntry(item.id) ? levels.some(l => l.purple && lev
 const here = progress => [...progress].filter(id => levels.some(l => l.id === id));
 // `purple`: the rule for purple, else the level's own.
 function play(item, from = null, purple = ownPurple(item)) {
+  if (from && keeping) gameIn = now()?.level;
+  // Out of a replay, the level the game is in goes on as it was: picking it is how one goes back.
+  if (!from && !keeping && item.id === gameIn && runs.has(openSetIs.title) && resume()) return;
   if (!ENTRY_OPTION && !from) ui('outside').value = 0;   // a replay (`from`) keeps its own
   choosePurple(purple);
   const text = setUp(item, from || { solved: here(solved), entered: here(entered) }, !from);
@@ -1020,6 +1027,8 @@ function refresh(text, good = false) {
   if (keeping && at) keepProgress();
   if (run) keepRuns();
   showSaved();
+  // A replay can look just like the game, and nothing done in it is kept.
+  ui('watching').hidden = keeping; ui('watching-text').textContent = 'This is a replay. Nothing you do in it is saved. Your own game waits as you left it.';
   const count = `${n} move${n === 1 ? '' : 's'}`;
   say(text || (won ? `Cleared in ${count}.` : count), won || good);
   ui('name').textContent = at && at.level !== current.id ? nameId(at.level) : nameOf(current);
@@ -1728,6 +1737,7 @@ async function copyText(text, what) {
 }
 ui('load-replay').onclick = () => { stopPlaying(); loadReplay(ui('replay-text').value); };
 ui('to-game').onclick = () => { listed = ''; if (!resume()) play(levels[0]); };
+ui('watching-back').onclick = () => { ui('watching-back').blur(); ui('to-game').click(); };
 ui('copy').onclick = () => copyText(compact(moves + ahead), 'Moves');
 ui('copy-replay').onclick = () => {
   // With every state of the route at hand.
