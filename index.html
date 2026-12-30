@@ -431,11 +431,13 @@ function drawSide(c, x, y, s, side, face, ends = [true, true]) {
   for (let k = 0; k < 5; k++) part(k || !ends[0] ? k * 0.2 + 0.05 : 0, k < 4 || !ends[1] ? k * 0.2 + 0.15 : 1);
 }
 // `near(side)`: the piece next to `t` there, null if none; `across(side, next)`: the one beside that one.
+// `outer(side)`: whether that side is on the map's edge; a sticky one has no line there (the user, 2026-12-31).
 const alone = () => null;
-function drawSides(c, x, y, s, t, near = alone, across = alone) {
+function drawSides(c, x, y, s, t, near = alone, across = alone, outer = alone) {
   const faces = SIDES.map((_, side) => faceOf(t, side));
   const joined = faces.map((face, side) => { const n = near(side); return !!n && merges(face, faceOf(n, (side + 2) % 4)); });
-  for (const side of [0, 1, 2, 3]) if (!joined[side]) drawSide(c, x, y, s, side, faces[side], side % 2 ? [!joined[0], !joined[2]] : [!joined[3], !joined[1]]);
+  const lined = joined.map((yes, side) => !yes && !(faces[side]?.edge === 'sticky' && outer(side)));
+  for (const side of [0, 1, 2, 3]) if (lined[side]) drawSide(c, x, y, s, side, faces[side], side % 2 ? [lined[0], lined[2]] : [lined[3], lined[1]]);
   // Where the outline turns inward, the lines of the two neighbours meet in this cell's corner.
   const w = lineWidth(s);
   for (let a = 0; a < 4; a++) {
@@ -557,15 +559,16 @@ function drawStart(c, x, y, s) {
 
 // Tiles that can touch, over a grid `width` cells wide: `tiles` has { x, y, tile } (x and y on the canvas) by
 // cell, `demons` { x, y, tile }, `starts` [x, y] of the starting points' marks. Of tiles that slide, those
-// with the same `by` go together; the others do not touch.
-function drawTiles(c, s, width, tiles, demons, starts = []) {
+// with the same `by` go together; the others do not touch. `size`: the map's [width, height] in cells, if they are one.
+function drawTiles(c, s, width, tiles, demons, starts = [], size = null) {
   const next = (cell, side) => cell === null || (side === 1 && cell % width === width - 1) || (side === 3 && cell % width === 0) ? null : cell + STEPS[side][0] + STEPS[side][1] * width;
   for (const { x, y, tile } of tiles.values()) drawBody(c, x, y, s, tile);
   for (const { x, y, tile } of demons) if (!tile.demon) drawLimbs(c, x, y, s, tile);
   for (const [cell, { x, y, tile, by }] of tiles) {
     const beside = cell => { const other = tiles.get(cell); return other && other.by === by ? other.tile : null; };
     const near = side => beside(next(cell, side)), across = (a, b) => beside(next(next(cell, a), b));
-    drawPins(c, x, y, s, tile, drawSides(c, x, y, s, tile, near, across), near, across);
+    const outer = side => !!size && Math.abs([y, x + s - size[0] * s, y + s - size[1] * s, x][side]) < 0.5;
+    drawPins(c, x, y, s, tile, drawSides(c, x, y, s, tile, near, across, outer), near, across);
     // The movable side of a piston on its way: at the back of the cell (0) to the front (1).
     if (tile.head !== undefined) {
       const front = FACINGS.indexOf(tile.facing), away = (tile.head - 1) * (s - lineWidth(s));
@@ -1221,7 +1224,7 @@ function paint({ width, height, room, tall }) {
       const at = [i % level.width * ts, Math.floor(i / level.width) * ts];
       if (tile.type === 'player_start') demons.push({ x: at[0], y: at[1], tile }); else if (tile.std) put(i, at, () => tile);
     });
-    drawTiles(ctx, ts, level.width, tiles, demons);
+    drawTiles(ctx, ts, level.width, tiles, demons, [], [width, height]);
     return;
   }
   // Cells are of the engine's grid, which is larger than the map when its border can move.
@@ -1267,7 +1270,7 @@ function paint({ width, height, room, tall }) {
     starts.push([x, y + ts * 0.32]);
   }
   for (const draw of under) draw();
-  drawTiles(ctx, ts, grid.width, tiles, demons, starts);
+  drawTiles(ctx, ts, grid.width, tiles, demons, starts, [width, height]);
   if (s.goal >= 0) drawGoal(ctx, ...way(s.goal, next ? next.goal : -1), ts);
 }
 // By piece and by demon, the number of the piston that holds it.
